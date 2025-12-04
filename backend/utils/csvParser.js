@@ -1,0 +1,59 @@
+const fs = require('fs');
+const csv = require('csv-parser');
+
+const parseCSV = (filePath) => {
+  return new Promise((resolve, reject) => {
+    const products = [];
+    
+    fs.createReadStream(filePath)
+      .pipe(csv())
+      .on('data', (row) => {
+        // Only process rows with valid product data (skip variants)
+        if (row.Handle && row.Title && row['Variant Price'] && parseFloat(row['Variant Price']) > 0) {
+          // Extract features from tags
+          const features = row.Tags ? row.Tags.split(',').map(tag => tag.trim()) : [];
+          
+          // Clean up description (remove HTML tags for AI processing)
+          const description = row['Body (HTML)'] 
+            ? row['Body (HTML)'].replace(/<[^>]*>/g, '').replace(/&[^;]+;/g, '').trim()
+            : row.Title;
+          
+          products.push({
+            productId: row['Variant SKU'] || row.Handle,
+            handle: row.Handle,
+            name: row.Title,
+            category: row.Type || 'General',
+            price: parseFloat(row['Variant Price']),
+            originalPrice: row['Variant Compare At Price'] ? parseFloat(row['Variant Compare At Price']) : null,
+            description: description.substring(0, 500), // Limit description length
+            features: features.slice(0, 10), // Limit features
+            brand: row.Vendor || 'EVOLOVE',
+            image: row['Image Src'] || null,
+            published: row.Published === 'true',
+            size: row['Option1 Value'] || null,
+            color: row['Option2 Value'] || null
+          });
+        }
+      })
+      .on('end', () => {
+        // Remove duplicates based on handle (keep first occurrence which is usually the main product)
+        const uniqueProducts = [];
+        const seen = new Set();
+        
+        for (const product of products) {
+          if (!seen.has(product.handle) && product.published) {
+            seen.add(product.handle);
+            uniqueProducts.push(product);
+          }
+        }
+        
+        console.log(`Processed ${products.length} product variants, returning ${uniqueProducts.length} unique published products`);
+        resolve(uniqueProducts);
+      })
+      .on('error', (error) => {
+        reject(error);
+      });
+  });
+};
+
+module.exports = { parseCSV };
